@@ -484,6 +484,33 @@ NSArray *get_paired_devices_subprocess() {
   return [pairedDevices copy];
 }
 
+NSString *normalize_device_address(NSString *address) {
+  return [[[address lowercaseString] stringByReplacingOccurrencesOfString:@"-" withString:@""]
+    stringByReplacingOccurrencesOfString:@":"
+                              withString:@""];
+}
+
+BOOL is_paired_device(IOBluetoothDevice *device) {
+  NSString *address = [device addressString];
+  if (!address) return [device isPaired];
+
+  NSString *normalizedAddress = normalize_device_address(address);
+  for (IOBluetoothDevice *pairedDevice in [IOBluetoothDevice pairedDevices]) {
+    if ([normalize_device_address([pairedDevice addressString]) isEqualToString:normalizedAddress]) return YES;
+  }
+
+  return NO;
+}
+
+BOOL wait_for_unpaired_device(IOBluetoothDevice *device) {
+  for (int attempt = 0; attempt < 20; attempt++) {
+    if (!is_paired_device(device)) return YES;
+    [NSThread sleepForTimeInterval:0.1];
+  }
+
+  return NO;
+}
+
 IOBluetoothDevice *get_device(char *id) {
   NSString *nsId = [NSString stringWithCString:id encoding:[NSString defaultCStringEncoding]];
 
@@ -1290,7 +1317,13 @@ int main(int argc, char *argv[]) {
 #pragma clang diagnostic ignored "-Wundeclared-selector"
           if ([device respondsToSelector:@selector(remove)]) {
             [device performSelector:@selector(remove)];
+            if (!wait_for_unpaired_device(device) && [device respondsToSelector:@selector(forceRemove)])
+              [device performSelector:@selector(forceRemove)];
 #pragma clang diagnostic pop
+            if (!wait_for_unpaired_device(device)) {
+              eprintf("Failed to unpair \"%s\"\n", args->device_id);
+              return EXIT_FAILURE;
+            }
             return EXIT_SUCCESS;
           } else {
             return EX_UNAVAILABLE;
